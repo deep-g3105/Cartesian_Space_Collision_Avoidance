@@ -8,9 +8,9 @@
 # iitgn_controllers/ImpedanceController parameters differ:
 #   - impedance_mode position_impedance + no target_position: on activation (and after a
 #     "stop" on /impedance_command_config) the robot HOLDS its current position,
-#   - stiff joint gains (the bringup default is k = 0, compliant), because the node streams
-#     q_ref + q_dot_ref in direct-tracking mode and the robot must stay close to q_ref
-#     (collisions are checked on q_ref). Same values as the Franka joint impedance examples.
+#   - moderately stiff joint gains (the bringup default is k = 0, fully compliant), because the
+#     node streams q_ref + q_dot_ref in direct-tracking mode and the robot must stay close to
+#     q_ref (collisions are checked on q_ref). Half the Franka joint impedance example stiffness.
 # Keep K/D in sync with K_GAINS / D_GAINS in hw_config.py (used by the MuJoCo preview).
 
 /**:
@@ -60,8 +60,10 @@
       command_topic: "/impedance_command"     # node publishes /impedance_command_joint, /impedance_command_config
       cmd_topic: "/NS_1/joint_velocity_controller/commands"   # unused here
 
-      k_gains: [600.0, 600.0, 600.0, 600.0, 250.0, 150.0, 50.0]
-      d_gains: [30.0, 30.0, 30.0, 30.0, 10.0, 10.0, 5.0]
+      # half the stiffness of the Franka joint impedance examples (600/250/150/50), damping x 1/sqrt(2)
+      # (same damping ratio). Stiffer: [600, 600, 600, 600, 250, 150, 50] / [30, 30, 30, 30, 10, 10, 5].
+      k_gains: [300.0, 300.0, 300.0, 300.0, 125.0, 75.0, 25.0]
+      d_gains: [21.0, 21.0, 21.0, 21.0, 7.0, 7.0, 3.5]
       m_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
 
       impedance_mode: "position_impedance"    # hold q at activation until commands arrive

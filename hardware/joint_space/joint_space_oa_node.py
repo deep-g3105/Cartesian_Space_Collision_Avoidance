@@ -120,12 +120,11 @@ class MujocoIO:
     as the IITGN controller: tau = K (q_d - q) + D (dq_d - dq) (+ gravity, done by the
     real robot internally)."""
 
-    def __init__(self, obstacles):
+    def __init__(self, obstacles, obstacle_set=None):
         import mujoco as mj
         from fr3_spawn import FR3, FrankaGripper 
         self.mj = mj
-        spawn = [{"name": o.name, "pos": o.pos, "quat": o.quat, "geoms": o.geoms()} for o in obstacles]
-        robot = FR3(obstacles=spawn)
+        robot = FR3(obstacles=spawn_list(obstacles, obstacle_set))   # spheres: contype 0, no physics
         self.model, self.data = robot.get_model(), robot.get_data()
         self.model.opt.timestep = 0.001
         self.gripper = FrankaGripper(self.model, self.data)
@@ -182,8 +181,16 @@ class MujocoIO:
 # ---------------------------------------------------------------------- #
 # viewer (kinematic mirror of the measured robot)
 # ---------------------------------------------------------------------- #
+def spawn_list(obstacles, obstacle_set=None):
+    """FR3 spawn entries for the obstacles; with obstacle_set, also the (visual-only,
+    geom group 5) spheres that Gamma actually sees, padding included."""
+    return [{"name": o.name, "pos": o.pos, "quat": o.quat,
+             "geoms": o.geoms() + (obstacle_set.sphere_geoms(i) if obstacle_set is not None else [])}
+            for i, o in enumerate(obstacles)]
+
+
 class Viewer:
-    def __init__(self, obstacles, runner, io):
+    def __init__(self, obstacles, runner, io, show_spheres=False):
         import mujoco as mj
         import mujoco.viewer
         from fr3_spawn import FR3
@@ -193,8 +200,7 @@ class Viewer:
         if isinstance(io, MujocoIO):                  # show the simulated robot itself
             self.model, self.data, self.mirror = io.model, io.data, False
         else:
-            spawn = [{"name": o.name, "pos": o.pos, "quat": o.quat, "geoms": o.geoms()} for o in obstacles]
-            robot = FR3(obstacles=spawn)
+            robot = FR3(obstacles=spawn_list(obstacles, runner.obstacle_set))
             self.model, self.data, self.mirror = robot.get_model(), robot.get_data(), True
         self.overlay = MPCOverlay(self.model) if runner.use_mpc else None
         self._drawn_iteration = -1
@@ -206,6 +212,7 @@ class Viewer:
         with self.viewer.lock():
             self.viewer.cam.lookat[:] = [0.35, 0.0, 0.3]
             self.viewer.cam.distance, self.viewer.cam.azimuth, self.viewer.cam.elevation = 2.0, 150, -25
+            self.viewer.opt.geomgroup[5] = int(show_spheres)     # sphere model of the obstacles
 
     def running(self):
         return self.viewer.is_running()
@@ -239,6 +246,8 @@ def main():
     ap.add_argument("--backend", choices=["ros", "mujoco"], default="ros")
     ap.add_argument("--dry-run", action="store_true", help="ros backend: do not publish any command")
     ap.add_argument("--viz", action="store_true", help="MuJoCo viewer with obstacle, predicted path and kernels")
+    ap.add_argument("--show-spheres", action="store_true",
+                    help="--viz: show the spheres the obstacles are modelled with (yellow; toggle: geom group 5)")
     ap.add_argument("--no-mpc", action="store_true", help="plain modulation, no navigation kernels")
     ap.add_argument("--speed", type=float, default=None, help=f"DS speed [rad/s] (default {cfg.DS_SPEED})")
     ap.add_argument("--duration", type=float, default=0.0, help="stop after this many seconds (0: Ctrl+C)")
@@ -257,7 +266,7 @@ def main():
           f" | control {cfg.CONTROL_RATE:.0f} Hz | MPC {'OFF' if args.no_mpc else 'ON (' + args.mpc_device + ')'}"
           f" | backend {args.backend}{' DRY RUN' if args.dry_run else ''}")
 
-    io = RosIO(args.dry_run) if args.backend == "ros" else MujocoIO(runner.obstacles)
+    io = RosIO(args.dry_run) if args.backend == "ros" else MujocoIO(runner.obstacles, runner.obstacle_set)
 
     # wait for the first joint state
     t_wait = time.monotonic()
@@ -278,7 +287,7 @@ def main():
         io.close()
         return
 
-    viewer = Viewer(runner.obstacles, runner, io) if args.viz else None
+    viewer = Viewer(runner.obstacles, runner, io, args.show_spheres) if args.viz else None
     runner.start(q)
     stop_reason = None
     stop_flag = threading.Event()

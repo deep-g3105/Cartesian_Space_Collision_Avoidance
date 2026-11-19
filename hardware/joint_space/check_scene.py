@@ -8,9 +8,10 @@ Pre-flight check of hw_config.py before running on the robot (no ROS needed):
     nominal DS would go): it should come close to / hit the obstacle,
     otherwise the experiment shows no avoidance,
   - optionally (--viz) a MuJoCo viewer cycling the robot through Q_A, Q_B
-    and the nominal path, with the obstacle drawn where hw_config puts it.
+    and the nominal path, with the obstacle drawn where hw_config puts it
+    and, in yellow, the padded spheres it is modelled with (--no-spheres hides them).
 
-    python3 hardware/joint_space/check_scene.py [--viz] [--q "q1 ... q7"]
+    python3 hardware/joint_space/check_scene.py [--viz [--no-spheres]] [--q "q1 ... q7"]
 """
 
 import argparse
@@ -38,6 +39,7 @@ READY = np.array([0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785])
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--viz", action="store_true")
+    ap.add_argument("--no-spheres", action="store_true", help="--viz: hide the sphere model of the obstacles")
     ap.add_argument("--q", default=None, help="also check this configuration (7 numbers, e.g. the robot's current q)")
     args = ap.parse_args()
 
@@ -84,13 +86,16 @@ def main():
         import mujoco as mj
         import mujoco.viewer
         from fr3_spawn import FR3
-        spawn = [{"name": o.name, "pos": o.pos, "quat": o.quat, "geoms": o.geoms()} for o in obstacles]
+        # real shape + (yellow, visual-only) the padded spheres Gamma actually sees
+        spawn = [{"name": o.name, "pos": o.pos, "quat": o.quat, "geoms": o.geoms() + oset.sphere_geoms(i)}
+                 for i, o in enumerate(obstacles)]
         robot = FR3(obstacles=spawn)
         m, d = robot.get_model(), robot.get_data()
         seq = [cfg.Q_A] * 30 + list(path) + [cfg.Q_B] * 30 + list(path[::-1])
         with mujoco.viewer.launch_passive(m, d) as v:
             v.cam.lookat[:] = [0.35, 0.0, 0.3]
             v.cam.distance, v.cam.azimuth, v.cam.elevation = 2.0, 150, -25
+            v.opt.geomgroup[5] = 0 if args.no_spheres else 1
             k = 0
             while v.is_running():
                 d.qpos[:7] = seq[k % len(seq)]
