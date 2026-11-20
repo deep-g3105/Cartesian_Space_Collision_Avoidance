@@ -204,7 +204,7 @@ def make_cardboard_box():
 # joint_space_dynamic_oa_node.py: the same Q_A <-> Q_B task, avoiding ONE MOVING object whose
 # pose comes from an ArUco marker topic (only used by that script; nothing above depends on it)
 # ====================================================================== #
-DYN_MARKER_TOPIC = "/aruco/marker_center"   # PLACEHOLDER: topic with the marker centre (update to the real one)
+DYN_MARKER_TOPIC = "/aruco/marker_base"     # marker centre, geometry_msgs/PointStamped, robot base frame
 DYN_MARKER_MSG = "point"                    # "point": geometry_msgs/PointStamped, "pose": geometry_msgs/PoseStamped
 DYN_MARKER_IN_BASE_FRAME = True             # False: the marker is published in the camera frame and is mapped
 DYN_T_BASE_CAMERA = np.eye(4)               # with this camera pose in the robot base frame (4x4, hand-eye
@@ -214,11 +214,20 @@ DYN_USE_MARKER_YAW = False                  # "pose" only: the object turns with
 
 # the object carrying the marker
 DYN_OBJECT = "box"                          # "box" | "cylinder" | "sphere"
-DYN_OBJECT_SIZE = [0.08, 0.08, 0.30]        # box: full x, y, z | cylinder: [diameter, height] | sphere: [diameter] [m]
-DYN_MARKER_OFFSET = [0.0, 0.0, -0.15]       # object CENTRE relative to the marker centre, in the object frame [m]
-                                            # (default: marker on the middle of the top face of a 30 cm tall box)
+DYN_OBJECT_SIZE = [0.09, 0.09, 0.26]        # box: full x, y, z | cylinder: [diameter, height] | sphere: [diameter] [m]
+                                            # (box 9 x 9 cm footprint, 26 cm tall, standing upright on the table)
+DYN_MARKER_OFFSET = [-0.045, 0.0, 0.055]    # object CENTRE relative to the marker centre, in the object frame [m]
+                                            # z +0.085: measured correction, the box showed up below the table
+                                            # with z = 0 (marker not at the face's mid-height / marker z bias)
+                                            # Marker at the centre of the FRONT face = the face AWAY from the robot
+                                            # (+x of the base frame, yaw 0). The box centre is half the depth
+                                            # (0.09 / 2) behind it, towards the robot (-x), at the same height.
+                                            # Assumes the box faces are aligned with the base x / y axes.
+                                            # (DYN_USE_MARKER_YAW = True would rotate this by the yaw of the marker
+                                            # x axis, which lies ALONG the face: then use [0, +0.045, 0] instead.)
 DYN_SPHERE_RADIUS = 0.03                    # sphere model of the object (smaller: tighter, more spheres)
-DYN_INITIAL_POS = [0.52, 0.15, 0.15]        # object centre before the first marker message / for --marker sim
+DYN_INITIAL_POS = [0.52, 0.15, 0.13]        # object centre before the first marker message / for --marker sim
+                                            # (z = 0.26 / 2: standing on the table)
 
 # tracking
 DYN_MARKER_TIMEOUT = 0.5    # s without a marker message -> stop (robot holds). 0: keep using the last pose

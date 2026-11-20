@@ -72,7 +72,7 @@ After the launch the controller holds the arm stiff, so hand guiding is no longe
 source /opt/ros/humble/setup.bash
 source $WS/install/setup.bash
 ros2 launch franka_iitgn_bringup example_iitgn.launch.py controller_name:=impedance_controller \
-    controllers_file:=$REPO/hardware/joint_space/config/joint_space_oa_controllers.yaml
+    controllers_file:="$REPO/hardware/joint_space/config/joint_space_oa_controllers.yaml"   # quoted: the path has a space
 ```
 Wait for `IITGN Impedance Controller activated`. The robot now holds its current position.
 
