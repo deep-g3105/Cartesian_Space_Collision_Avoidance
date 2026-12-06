@@ -45,8 +45,11 @@ Usage (from the project root or mj_sim/):
     python3 mj_sim/fr3_joint_space_oa.py --obstacles cross --show-spheres
     python3 mj_sim/fr3_joint_space_oa.py --obstacles pole --no-mpc     # plain modulation (local minimum)
     python3 mj_sim/fr3_joint_space_oa.py --no-avoidance                # nominal DS only (collides)
+    python3 mj_sim/fr3_joint_space_oa.py --no-obstacles                # empty scene: follows the nominal DS
+    python3 mj_sim/fr3_joint_space_oa.py --no-obstacles --no-avoidance # same, with the modulation switched off
     python3 mj_sim/fr3_joint_space_oa.py --list                        # list obstacle presets
     python3 mj_sim/fr3_joint_space_oa.py --headless --duration 20      # no viewer, print summary
+    python3 mj_sim/fr3_joint_space_oa.py --no-obstacles --duration 12 --record media/fr3_no_obstacles.mp4
 """
 
 import argparse
@@ -145,7 +148,10 @@ OBSTACLES = {
 
 def parse_args():
     p = argparse.ArgumentParser(description="FR3 joint-space DS modulation with the learned SDF.")
-    p.add_argument("--obstacles", nargs="*", default=None, help="obstacle presets to enable (overrides 'enabled')")
+    scene = p.add_mutually_exclusive_group()
+    scene.add_argument("--obstacles", nargs="*", default=None, help="obstacle presets to enable (overrides 'enabled')")
+    scene.add_argument("--no-obstacles", action="store_true",
+                       help="empty scene: with nothing to avoid the arm follows the nominal DS (Q_A <-> Q_B)")
     p.add_argument("--list", action="store_true", help="list obstacle presets and exit")
     p.add_argument("--no-avoidance", action="store_true", help="run the nominal DS without modulation")
     p.add_argument("--no-mpc", action="store_true", help="plain modulation, without the MPPI navigation kernels")
@@ -167,7 +173,11 @@ def parse_args():
                    help="extra margin on the hand link for the fingers [m]")
     p.add_argument("--show-spheres", action="store_true", help="show the sphere approximation of the obstacles")
     p.add_argument("--headless", action="store_true", help="no viewer; print a summary at the end")
-    p.add_argument("--duration", type=float, default=30.0, help="sim time for --headless [s]")
+    p.add_argument("--duration", type=float, default=30.0, help="sim time for --headless / --record [s]")
+    p.add_argument("--record", metavar="VIDEO.mp4", default=None,
+                   help="no viewer: render --duration seconds offscreen (viewer camera) to this mp4")
+    p.add_argument("--fps", type=float, default=30.0, help="--record frame rate (plays back in real time)")
+    p.add_argument("--size", type=int, nargs=2, default=[1280, 720], metavar=("W", "H"), help="--record resolution")
     return p.parse_args()
 
 
@@ -239,10 +249,15 @@ class MPCOverlay:
         self.path = self.hand_positions(last["rollouts"][:, 0]) if "rollouts" in last else np.zeros((0, 3))
         self.kernels = self.hand_positions(planner.kernels.centers)
 
-    def draw(self, scn):
-        scn.ngeom = 0
+    def draw(self, scn, clear=True):
+        """clear=True: scn is the viewer's user scene (redrawn from scratch); False: append to an
+        already filled scene (offscreen recording)."""
+        if clear:
+            scn.ngeom = 0
+        limit = min(scn.maxgeom, scn.ngeom + self.max_points)
+
         def add(pos, size, rgba):
-            if scn.ngeom >= min(scn.maxgeom, self.max_points):
+            if scn.ngeom >= limit:
                 return
             mj.mjv_initGeom(scn.geoms[scn.ngeom], mj.mjtGeom.mjGEOM_SPHERE, np.array([size, 0, 0]),
                             np.asarray(pos, dtype=float), np.eye(3).flatten(), np.asarray(rgba, dtype=np.float32))
@@ -260,7 +275,12 @@ def main():
             print(f"  {name:14s} {'[on] ' if cfg['enabled'] else '[off]'} {cfg['info']}")
         return
 
-    names = args.obstacles if args.obstacles is not None else [n for n, c in OBSTACLES.items() if c["enabled"]]
+    if args.no_obstacles:
+        names = []
+    elif args.obstacles is not None:
+        names = args.obstacles
+    else:
+        names = [n for n, c in OBSTACLES.items() if c["enabled"]]
     unknown = [n for n in names if n not in OBSTACLES]
     if unknown:
         raise SystemExit(f"unknown obstacles {unknown}; choose from {list(OBSTACLES)}")
@@ -299,7 +319,7 @@ def main():
     planner = KernelMPPI(modulator, distance.batch, 7, n_samples=args.mpc_samples, horizon=args.mpc_horizon,
                          dt=args.mpc_dt, q_min=q_lo + 0.05, q_max=q_hi - 0.05)
     mpc_every = max(1, int(round(args.mpc_period / dt)))
-    overlay = None if args.headless or not use_mpc else MPCOverlay(model)
+    overlay = None if (args.headless and not args.record) or not use_mpc else MPCOverlay(model)
     controller = JointImpedanceController()
     monitor = ClearanceMonitor(model, data, obstacle_set, [o.name for o in obstacles], args.device)
 
@@ -311,6 +331,8 @@ def main():
           f"MPC {'ON' if use_mpc else 'OFF'}"
           + (f" (N={args.mpc_samples}, H={args.mpc_horizon} x {args.mpc_dt} s, every {mpc_every * dt:.3f} s)"
              if use_mpc else ""))
+    if not obstacles:
+        print("[oa] no obstacles: Gamma = inf, the modulation is the identity -> the arm follows the nominal DS")
 
     state = {"gamma": np.inf, "clear": np.inf, "info": {}, "link": None, "compute": [],
              "contact": None, "step": 0, "goal_index": ds.index, "alpha": 0.0,
@@ -371,7 +393,43 @@ def main():
                 f"{100 * state['clear']:6.1f} cm ({monitor.closest}) | lambda_n {lam:.2f} | track err "
                 f"{np.linalg.norm(q_ref - data.qpos[:7]):.3f} rad{mpc}{contact}")
 
-    if args.headless:
+    if args.record:
+        import imageio.v2 as imageio
+        W, H = args.size
+        model.vis.global_.offwidth = max(model.vis.global_.offwidth, W)
+        model.vis.global_.offheight = max(model.vis.global_.offheight, H)
+        renderer = mj.Renderer(model, height=H, width=W)
+        cam = mj.MjvCamera()                                  # same view as the interactive viewer
+        cam.lookat[:] = [0.35, 0.0, 0.35]
+        cam.distance, cam.azimuth, cam.elevation = 2.0, 150, -25
+        opt = mj.MjvOption()
+        opt.geomgroup[5] = int(args.show_spheres)
+        every = max(1, int(round(1.0 / (args.fps * dt))))    # sim steps per frame
+        out_dir = os.path.dirname(os.path.abspath(args.record))
+        os.makedirs(out_dir, exist_ok=True)
+        writer = imageio.get_writer(args.record, fps=1.0 / (every * dt), codec="libx264",
+                                    pixelformat="yuv420p", quality=8, macro_block_size=8)
+        n_steps, frames = int(args.duration / dt), 0
+        try:
+            for i in range(n_steps):
+                control_step()
+                if i % int(1.0 / dt) == 0:
+                    print(status())
+                if overlay is not None and state["overlay_dirty"]:
+                    state["overlay_dirty"] = False
+                    overlay.update(planner)
+                if i % every == 0:
+                    renderer.update_scene(data, camera=cam, scene_option=opt)
+                    if overlay is not None:
+                        overlay.draw(renderer.scene, clear=False)
+                    writer.append_data(renderer.render())
+                    frames += 1
+        finally:
+            writer.close()
+            renderer.close()
+        print(f"[oa] recorded {frames} frames ({frames * every * dt:.1f} s, {W}x{H} @ {1.0 / (every * dt):.1f} fps)"
+              f" -> {args.record}")
+    elif args.headless:
         n_steps = int(args.duration / dt)
         for i in range(n_steps):
             control_step()
